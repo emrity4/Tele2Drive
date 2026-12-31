@@ -28,11 +28,20 @@ class IndexStore {
     this.rev = 0;
     this.onChange = null;
     this._saveTimer = null;
+    this._statsCache = null;
+    this._usedTagsCache = null;
     this._reset();
+  }
+
+  /** Drops derived caches. Every mutation of nodes/children must call this. */
+  _invalidateCaches() {
+    this._statsCache = null;
+    this._usedTagsCache = null;
   }
 
   _reset() {
     this.nodes.clear(); this.children.clear();
+    this._invalidateCaches();
     this.meta = {};
     const now = Date.now();
     this.nodes.set('/', { path: '/', type: 'dir', mtime: now, ctime: now });
@@ -90,6 +99,7 @@ class IndexStore {
     this.nodes.set(k, node);
     this.children.get(pk).add(k);
     if (node.type === 'dir' && !this.children.has(k)) this.children.set(k, new Set());
+    this._invalidateCaches();
   }
 
   changed() {
@@ -152,7 +162,7 @@ class IndexStore {
     if (old && old.type === 'dir') throw Object.assign(new Error('It is a folder'), { code: 'EISDIR' });
     const now = Date.now();
     const node = { path: old ? old.path : n, type: 'file', size, parts, mtime: mtime || now, ctime: old ? old.ctime : now };
-    if (old) this.nodes.set(keyOf(n), node); else this._insert(node);
+    if (old) { this.nodes.set(keyOf(n), node); this._invalidateCaches(); } else this._insert(node);
     this._clearTomb(keyOf(n));
     this.changed();
     return old ? old.parts || [] : [];
@@ -177,6 +187,7 @@ class IndexStore {
     };
     walk(k);
     this.children.get(keyOf(parentOf(node.path)))?.delete(k);
+    this._invalidateCaches();
     this.changed();
     return removed;
   }
@@ -218,6 +229,7 @@ class IndexStore {
       this._insert(nd);
       this._clearTomb(keyOf(nd.path));
     }
+    this._invalidateCaches();
     this.changed();
     return removed;
   }
@@ -245,23 +257,29 @@ class IndexStore {
       this._insert(copy); // cópia compartilha as mesmas mensagens (sem reenviar)
       this._clearTomb(keyOf(copy.path));
     }
+    this._invalidateCaches();
     this.changed();
     return removed;
   }
 
   /** Mensagens ainda usadas por algum arquivo (cópias compartilham mensagens). Conjunto de tagParte. */
   usedTags() {
+    if (this._usedTagsCache) return this._usedTagsCache;
     const s = new Set();
     for (const n of this.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
+    this._usedTagsCache = s;
     return s;
   }
 
   stats() {
-    let files = 0, dirs = 0, bytes = 0;
-    for (const n of this.nodes.values()) {
-      if (n.type === 'file') { files++; bytes += n.size || 0; } else dirs++;
+    if (!this._statsCache) {
+      let files = 0, dirs = 0, bytes = 0;
+      for (const n of this.nodes.values()) {
+        if (n.type === 'file') { files++; bytes += n.size || 0; } else dirs++;
+      }
+      this._statsCache = { files, dirs: dirs - 1, bytes };
     }
-    return { files, dirs: dirs - 1, bytes };
+    return { ...this._statsCache };
   }
 }
 

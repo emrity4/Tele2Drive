@@ -13,7 +13,7 @@ const { DriveServer } = require('../src/webdav');
 const mac = process.platform === 'darwin';
 const linux = process.platform === 'linux';
 const pasta = mac || linux;
-const { Mounter, freeLetters } = require(mac ? '../src/mount-mac' : linux ? '../src/mount-linux' : '../src/mount');
+const { Mounter, freeLetters, winfspInstalled } = require(mac ? '../src/mount-mac' : linux ? '../src/mount-linux' : '../src/mount');
 
 class FakeStorage {
   constructor(dir) { this.dir = dir; this.n = 1; this.uploads = 0; this.deleted = []; fs.mkdirSync(dir, { recursive: true }); }
@@ -56,10 +56,17 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
   assert.strictEqual(storage.uploads, 1, 'mover não pode reenviar');
   console.log('OK: HTTP (PROPFIND, MKCOL, PUT, Range, MOVE, token)');
 
-  // 2) montagem real
-  const letter = pasta ? path.join(base, 'volume') : (await freeLetters()).reverse()[0];
+  // 2) montagem real — CI runners have no FUSE/WinFsp driver, so keep the HTTP suite there
   const rcloneName = pasta ? 'rclone' : 'rclone.exe';
-  const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', rcloneName), cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
+  const rclonePath = path.join(__dirname, '..', 'vendor', rcloneName);
+  if (process.env.CI && (!fs.existsSync(rclonePath) || !winfspInstalled())) {
+    await server.close();
+    console.log('SKIP: real mount (rclone or OS filesystem driver unavailable in CI)');
+    console.log('\nHTTP TESTS PASSED');
+    process.exit(0);
+  }
+  const letter = pasta ? path.join(base, 'volume') : (await freeLetters()).reverse()[0];
+  const mounter = new Mounter({ rclonePath, cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
   const m = await mounter.mount(pasta ? { mountPoint: letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1 } : { letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1 });
   console.log('montado', m);
   try {

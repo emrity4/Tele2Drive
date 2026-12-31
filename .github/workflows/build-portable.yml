@@ -1,0 +1,74 @@
+name: Build Portable EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-portable:
+    name: Test and build Windows portable (Public)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cache Electron and electron-builder downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch verified vendor binaries
+        run: node build/fetch-vendor.js all
+
+      - name: Check renderer / IPC wiring
+        run: node build/check-wiring.js
+
+      - name: Run tests
+        env:
+          CI: 'true'
+        run: npm test
+
+      - name: Build Public portable EXE
+        run: npx electron-builder --win portable --config build/public.config.js --publish never
+
+      - name: Verify packaged app
+        run: node build/verify-asar.js --public
+
+      - name: Prepare portable artifact
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem 'dist-public' -Filter 'Tele2Drive-Public-*-portable.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'Portable EXE was not produced in dist-public' }
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          Copy-Item $exe.FullName 'artifact/Tele2Drive-Public-Portable.exe'
+          $hash = (Get-FileHash 'artifact/Tele2Drive-Public-Portable.exe' -Algorithm SHA256).Hash.ToLower()
+          "SHA256=$hash" | Out-File -Encoding ascii artifact/SHA256SUMS.txt
+          Get-Content artifact/SHA256SUMS.txt
+          Get-Item 'artifact/Tele2Drive-Public-Portable.exe' | Select-Object Name, Length
+
+      - name: Upload portable EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tele2Drive-Public-Portable
+          path: |
+            artifact/Tele2Drive-Public-Portable.exe
+            artifact/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
