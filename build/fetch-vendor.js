@@ -96,7 +96,7 @@ async function fetchRclone() {
     const src = dirs.length ? path.join(tmp, dirs[0], 'rclone.exe') : '';
     if (!src || !fs.existsSync(src)) throw new Error('rclone.exe not found in downloaded archive');
     fs.copyFileSync(src, out);
-    console.log(`Saved ${out} (SHA-256 ${expected})`);
+    console.log(`Saved ${out} (archive SHA-256 ${expected})`);
   } finally {
     fs.rmSync(zip, { force: true });
     fs.rmSync(tmp, { recursive: true, force: true });
